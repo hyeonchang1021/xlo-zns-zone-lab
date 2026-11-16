@@ -1,0 +1,909 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="암호화 ZNS SSD에서 키 도메인 인식 존 배치 정책 7종을 이벤트 단위로 시뮬레이션하고 시각화합니다.">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style><title>XLO-ZNS Zone Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+/* Layout: an instrument panel. Controls on top, the zone map (the device itself) on the left,
+   live gauges and time series on the right, then the run report and the policy comparison. */
+:root {
+  --bg: #f3f4f6; --surface: #fbfbfc; --surface-2: #eceef1; --line: #d9dce2;
+  --ink: #111318; --ink-2: #474c57; --muted: #7c818b;
+  --grid: #e4e6ea; --band: #eef0f3; --dead: #b9bdc6; --empty: #eef0f3;
+  --crit: #d03b3b; --focus: #2a78d6; --on-ink: #fbfbfc;
+  --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100;
+  --c5: #e87ba4; --c6: #008300; --c7: #6250d6; --c8: #e34948;
+  --f-sans: "IBM Plex Sans KR", system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, "Courier New", monospace;
+  --r: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1013; --surface: #16191d; --surface-2: #1f2328; --line: #2c3138;
+    --ink: #eceef1; --ink-2: #b6bbc4; --muted: #808691;
+    --grid: #252a30; --band: #1a1e23; --dead: #474d57; --empty: #1c2025;
+    --crit: #e05555; --focus: #5598e7; --on-ink: #0e1013;
+    --c1: #3987e5; --c2: #d95926; --c3: #199e70; --c4: #c98500;
+    --c5: #d55181; --c6: #008300; --c7: #9085e9; --c8: #e66767;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1013; --surface: #16191d; --surface-2: #1f2328; --line: #2c3138;
+  --ink: #eceef1; --ink-2: #b6bbc4; --muted: #808691;
+  --grid: #252a30; --band: #1a1e23; --dead: #474d57; --empty: #1c2025;
+  --crit: #e05555; --focus: #5598e7; --on-ink: #0e1013;
+  --c1: #3987e5; --c2: #d95926; --c3: #199e70; --c4: #c98500;
+  --c5: #d55181; --c6: #008300; --c7: #9085e9; --c8: #e66767;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--f-sans); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px;
+}
+.wrap { max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+h1, h2, h3 { margin: 0; text-wrap: balance; font-weight: 600; }
+h1 { font-size: 24px; letter-spacing: -0.01em; }
+h2 { font-size: 16px; }
+h3 { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+p { margin: 0; }
+.mono, .num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.eyebrow { font-family: var(--f-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.lede { color: var(--ink-2); max-width: 72ch; }
+header.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
+header.top .unit { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 12px; }
+.panel-head .hint { font-size: 12px; color: var(--muted); }
+
+/* controls */
+.controls { display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label {
+  font-family: var(--f-mono); font-size: 13px; padding: 5px 10px; border: 1px solid var(--line);
+  border-radius: 4px; cursor: pointer; color: var(--ink-2); background: var(--surface);
+}
+.seg label:hover { border-color: var(--muted); color: var(--ink); }
+.seg input:checked + label { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.seg input:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 2px; }
+.policy-desc { font-size: 13px; color: var(--ink-2); }
+.policy-desc b { font-family: var(--f-mono); font-weight: 500; color: var(--ink); }
+.field { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.field input, .field select {
+  font-family: var(--f-mono); font-size: 13px; padding: 4px 6px; border: 1px solid var(--line);
+  border-radius: 4px; background: var(--surface); color: var(--ink); width: 84px;
+}
+.field select { width: auto; }
+button {
+  font-family: var(--f-sans); font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 4px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); min-width: 92px; }
+button.danger { color: var(--crit); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sep { width: 1px; align-self: stretch; background: var(--line); }
+details.adv summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.adv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 16px; margin-top: 10px; }
+.adv-grid .field { justify-content: space-between; }
+.adv-grid .field span { min-width: 0; }
+.adv-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+/* phase timeline */
+.phase { display: flex; flex-direction: column; gap: 6px; }
+.phase-bar { position: relative; height: 10px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.phase-bar .warm { position: absolute; inset: 0 auto 0 0; background: var(--band); border-right: 1px solid var(--muted); }
+.phase-bar .prog { position: absolute; inset: 0 auto 0 0; background: var(--ink-2); opacity: 0.55; }
+.phase-bar .ret { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--crit); }
+.phase-labels { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); font-family: var(--f-mono); }
+
+.banner { border: 1px solid var(--crit); color: var(--ink); border-radius: var(--r); padding: 10px 12px; background: var(--surface); font-size: 13px; }
+.banner b { color: var(--crit); }
+
+/* main grid */
+.main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .main { grid-template-columns: minmax(0, 1fr); } }
+
+.map-box { position: relative; width: 100%; max-width: 100%; aspect-ratio: 1 / 1; }
+.map-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink-2); margin-top: 12px; }
+.legend .k { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 2px; flex: none; display: inline-block; }
+.sw.dead { background: repeating-linear-gradient(135deg, var(--dead) 0 1.5px, transparent 1.5px 4px); border: 1px solid var(--line); }
+.sw.empty { background: var(--empty); border: 1px dotted var(--muted); }
+.sw.open { border: 2px solid var(--ink); }
+.sw.rec { border: 2px dashed var(--ink-2); }
+.sw.purge { background: linear-gradient(225deg, var(--crit) 0 40%, transparent 40%); border: 1px solid var(--line); }
+.classes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 12px; margin-top: 12px; font-size: 12px; }
+@media (max-width: 480px) { .classes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.classes .k { display: flex; align-items: center; gap: 6px; color: var(--ink-2); min-width: 0; }
+.classes .k .num { color: var(--muted); font-size: 11px; }
+
+.slots { display: grid; gap: 3px; margin-top: 4px; }
+.slot { display: grid; grid-template-columns: 30px 64px minmax(0, 1fr) 76px; align-items: center; gap: 8px; font-family: var(--f-mono); font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.slot .track { height: 9px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
+.slot .fill { height: 100%; width: 0; border-radius: 2px; }
+.slot .ep { text-align: right; color: var(--muted); }
+
+/* kpis */
+.kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+@media (max-width: 480px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi { background: var(--surface); padding: 10px 12px; min-width: 0; }
+.kpi .l { font-size: 12px; color: var(--muted); }
+.kpi .v { font-family: var(--f-mono); font-size: 20px; font-weight: 500; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.kpi .s { font-size: 11.5px; color: var(--muted); font-family: var(--f-mono); }
+.pill { display: inline-block; font-family: var(--f-mono); font-size: 11px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--ink-2); vertical-align: 2px; }
+.pill.meas { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.pill.err { border-color: var(--crit); color: var(--crit); }
+
+.charts { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.chart { min-width: 0; }
+.chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; margin-bottom: 4px; }
+.chart-head .lg { display: flex; gap: 12px; font-size: 11.5px; color: var(--ink-2); }
+.chart-head .lg i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: 3px; margin-right: 4px; }
+.chart-head .lg i.blk { height: 9px; border: 0; border-radius: 2px; vertical-align: -1px; }
+.chart canvas { display: block; width: 100%; height: 132px; touch-action: none; }
+
+/* log + report */
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .lower { grid-template-columns: minmax(0, 1fr); } }
+.log { font-family: var(--f-mono); font-size: 11.5px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.log div { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; color: var(--ink-2); }
+.log div span:first-child { color: var(--muted); text-align: right; }
+.log div.retire span:last-child, .log div.error span:last-child { color: var(--crit); }
+.log div.phase span:last-child { color: var(--ink); font-weight: 500; }
+.report { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.report div { background: var(--surface); padding: 8px 10px; min-width: 0; }
+.report .l { font-size: 12px; color: var(--ink-2); }
+.report .k { font-family: var(--f-mono); font-size: 11px; color: var(--muted); }
+.report .v { font-family: var(--f-mono); font-size: 15px; font-variant-numeric: tabular-nums; }
+.empty-note { color: var(--muted); font-size: 13px; padding: 24px 8px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r); }
+
+/* compare */
+.cmp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; }
+@media (max-width: 960px) { .cmp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .cmp-grid { grid-template-columns: minmax(0, 1fr); } }
+.cmp h3 { margin-bottom: 2px; }
+.cmp .sub { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+.bars { display: grid; gap: 4px; }
+.bar { display: grid; grid-template-columns: 50px minmax(0, 1fr) 62px; align-items: center; gap: 8px; font-family: var(--f-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bar .n { color: var(--ink-2); }
+.bar .t { height: 12px; position: relative; }
+.bar .f { position: absolute; inset: 0 auto 0 0; background: var(--dead); border-radius: 0 3px 3px 0; min-width: 2px; }
+.bar.sel .n, .bar.sel .v { color: var(--ink); font-weight: 500; }
+.bar.sel .f { background: var(--ink); }
+.bar .v { text-align: right; color: var(--ink-2); }
+.bar .x { font-size: 11px; color: var(--crit); }
+.cmp-status { font-size: 12px; color: var(--muted); font-family: var(--f-mono); }
+.table-wrap { overflow-x: auto; margin-top: 16px; }
+table { border-collapse: collapse; font-family: var(--f-mono); font-size: 12px; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--muted); font-family: var(--f-sans); }
+tr.sel td { color: var(--ink); font-weight: 500; }
+td { color: var(--ink-2); }
+
+#tip {
+  position: fixed; z-index: 20; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; font-size: 12px; line-height: 1.45;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); max-width: 260px; font-family: var(--f-mono); font-variant-numeric: tabular-nums;
+}
+#tip .h { font-family: var(--f-sans); font-weight: 600; margin-bottom: 2px; }
+#tip .r { display: flex; justify-content: space-between; gap: 14px; }
+#tip .r span:first-child { color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+footer { font-size: 12px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Encrypted ZNS SSD · discrete-event simulation</div>
+      <h1>XLO-ZNS 존 배치 실험실</h1>
+      <p class="lede">키 도메인(테넌트 클래스와 키 epoch)을 고려한 존 배치 정책을 이벤트 단위로 돌려 봅니다. 시뮬레이터는 xlo_zns_sim.py를 그대로 옮긴 것이라 같은 정책·seed·파라미터에서 Python과 같은 수치를 냅니다.</p>
+    </div>
+    <div class="unit">1 단위 = 4 KiB · 존 = 16384 단위 (64 MiB) · 익스텐트 = 64 KiB</div>
+  </header>
+
+  <section class="panel controls" aria-label="실행 설정">
+    <div class="row">
+      <div class="seg" id="policySeg" role="radiogroup" aria-label="배치 정책"></div>
+    </div>
+    <p class="policy-desc" id="policyDesc"></p>
+    <div class="row">
+      <button class="primary" id="btnPlay" type="button">일시정지</button>
+      <button id="btnRestart" type="button">다시 시작</button>
+      <button id="btnEnd" type="button">끝까지 실행</button>
+      <span class="sep" aria-hidden="true"></span>
+      <label class="field" for="seed">seed <input id="seed" type="number" min="0" step="1" value="1"></label>
+      <label class="field" for="speed">속도
+        <select id="speed">
+          <option value="1">1× 실시간</option>
+          <option value="5" selected>5×</option>
+          <option value="20">20×</option>
+          <option value="100">100×</option>
+          <option value="0">최대</option>
+        </select>
+      </label>
+      <span class="sep" aria-hidden="true"></span>
+      <label class="field" for="retCls">퇴출할 테넌트 <select id="retCls"></select></label>
+      <button class="danger" id="btnRetire" type="button">지금 키 파기</button>
+    </div>
+    <details class="adv" id="adv">
+      <summary>고급 파라미터 (적용하려면 다시 시작)</summary>
+      <div class="adv-grid" id="advGrid"></div>
+      <p class="adv-note">기본값은 원본 DEFAULT와 같습니다. 클래스 수는 색 구분을 위해 2–8로 제한합니다. static 정책은 열린 존 수(MOR)가 클래스 수 이상이어야 합니다.</p>
+    </details>
+  </section>
+
+  <div class="banner" id="errBanner" hidden></div>
+
+  <section class="phase" aria-label="진행 상황">
+    <div class="phase-bar"><div class="warm" id="phWarm"></div><div class="prog" id="phProg"></div><div class="ret" id="phRet" hidden></div></div>
+    <div class="phase-labels"><span id="phL">0 s</span><span id="phM">워밍업 → 측정</span><span id="phR">84 s</span></div>
+  </section>
+
+  <div class="main">
+    <section class="panel" aria-label="존 지도">
+      <div class="panel-head">
+        <h2>존 지도</h2>
+        <span class="hint" id="mapHint">셀 하나가 존 하나 · 아래부터 쌓인 색이 살아 있는 데이터</span>
+      </div>
+      <div class="map-box"><canvas id="map" aria-label="각 존의 클래스별 유효 데이터와 상태"></canvas></div>
+      <div class="legend">
+        <span class="k"><span class="sw dead"></span>무효 데이터 (쓰였지만 덮어써짐)</span>
+        <span class="k"><span class="sw empty"></span>빈 존</span>
+        <span class="k"><span class="sw open"></span>열린 존</span>
+        <span class="k"><span class="sw rec"></span>회수 중</span>
+        <span class="k"><span class="sw purge"></span>파기된 키의 암호문 보유</span>
+      </div>
+      <div class="classes" id="classLegend"></div>
+      <div class="panel-head" style="margin-top:18px;margin-bottom:6px">
+        <h3>열린 존 슬롯 (MOR)</h3>
+        <span class="hint">슬롯 · 존 · 쓰기 포인터 · 묶인 클래스/epoch</span>
+      </div>
+      <div class="slots" id="slots"></div>
+    </section>
+
+    <section class="panel" aria-label="실시간 지표">
+      <div class="kpis" id="kpis">
+        <div class="kpi"><div class="l">시뮬레이션 시각</div><div class="v" id="kTime">0.0 s</div><div class="s" id="kPhase"><span class="pill">prefill</span></div></div>
+        <div class="kpi"><div class="l">쓰기 증폭 (2 s)</div><div class="v" id="kWa">—</div><div class="s" id="kWaS">앱+재배치 / 앱</div></div>
+        <div class="kpi"><div class="l">p99 지연</div><div class="v" id="kP99">—</div><div class="s" id="kMean">평균 —</div></div>
+        <div class="kpi"><div class="l">장치 사용률</div><div class="v" id="kUtil">—</div><div class="s" id="kUtilS">회수 —</div></div>
+        <div class="kpi"><div class="l">빈 존</div><div class="v" id="kFree">—</div><div class="s" id="kFreeS">회수 중 —</div></div>
+        <div class="kpi"><div class="l">단일 클래스 존</div><div class="v" id="kPure">—</div><div class="s" id="kBk">키 경계 쓰기 —</div></div>
+      </div>
+      <div class="charts">
+        <div class="chart">
+          <div class="chart-head"><h3>쓰기 증폭 (2 s 창)</h3><span class="lg"></span></div>
+          <canvas id="chWa" aria-label="쓰기 증폭 시계열"></canvas>
+        </div>
+        <div class="chart">
+          <div class="chart-head"><h3>앱 쓰기 지연 (ms, 0.5 s 창)</h3><span class="lg"><span><i style="border-color:var(--ink)"></i>p99</span><span><i style="border-color:var(--muted);border-top-style:dashed"></i>평균</span></span></div>
+          <canvas id="chLat" aria-label="지연 시계열"></canvas>
+        </div>
+        <div class="chart">
+          <div class="chart-head"><h3>장치 사용률</h3><span class="lg"><span><i class="blk" style="background:var(--ink-2)"></i>앱 쓰기</span><span><i class="blk" style="background:var(--dead)"></i>회수 (재배치+리셋)</span></span></div>
+          <canvas id="chUtil" aria-label="장치 사용률 시계열"></canvas>
+        </div>
+        <div class="chart">
+          <div class="chart-head"><h3>존 수</h3><span class="lg" id="lgZones"><span><i style="border-color:var(--ink)"></i>빈 존</span></span></div>
+          <canvas id="chZones" aria-label="빈 존 수 시계열"></canvas>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="lower">
+    <section class="panel" aria-label="이벤트 로그">
+      <div class="panel-head"><h2>이벤트</h2><span class="hint">최근 순</span></div>
+      <div class="log" id="log"></div>
+    </section>
+    <section class="panel" aria-label="측정 보고서">
+      <div class="panel-head"><h2>측정 보고서</h2><span class="hint" id="repHint">report() 출력</span></div>
+      <div id="report"></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-label="정책 비교">
+    <div class="panel-head">
+      <div>
+        <h2>정책 비교</h2>
+        <p class="cmp-status" id="cmpStatus"></p>
+      </div>
+      <button id="btnCmp" type="button">현재 설정으로 7개 정책 실행</button>
+    </div>
+    <div class="cmp-grid" id="cmpGrid"></div>
+    <div class="table-wrap"><table id="cmpTable"></table></div>
+  </section>
+
+  <footer>모델: XLO-ZNS 논문 3–4절. 장치 하나가 FIFO로 앱 쓰기, 재배치 쓰기, 리셋을 처리하고 리셋만 고정 시간(τ<sub>r</sub>)을 차지합니다. 키 경계 쓰기는 다른 클래스나 다른 키 epoch에 묶인 존에 쓰는 것으로, 키 전환 비용 t<sub>sw</sub>가 붙습니다.</footer>
+</div>
+<div id="tip" hidden></div>
+
+<script src="sim.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const POL = XLO.POLICIES;
+  const DESC = {
+    base: '암호화 없음. 가장 덜 찬 열린 존에 씁니다. 비교 기준선.',
+    naive: '암호화는 하지만 배치는 base와 같아 키 도메인을 무시합니다. 클래스가 섞이고 키 경계 쓰기가 잦습니다.',
+    strict: '4단계 규칙: 같은 클래스·같은 epoch 존 → 묶이지 않은 존 → 같은 클래스의 이전 epoch 존 → 가장 덜 찬 존. 크기가 맞을 때만 씁니다.',
+    finish: '4단계 규칙에, 같은 클래스 존에 자리가 모자라면 그 존을 finish하고 새 존을 받습니다.',
+    cap: 'finish에 더해, 이미 존을 연 클래스는 키 회전 후에도 그 존을 계속 씁니다 (클래스당 열린 존 최대 1개).',
+    epfin: 'finish에 더해, 클래스의 키 epoch가 바뀌면 그 클래스의 존을 finish합니다.',
+    static: '클래스마다 열린 존 하나, 공유 없음. MOR이 클래스 수 이상이어야 합니다.',
+  };
+  const ADV = [
+    ['mor', '열린 존 수 MOR'], ['nc', '클래스 수'], ['rot', '키 회전 주기 (단위)'], ['occ', '목표 점유율'],
+    ['rate', '앱 쓰기 도착률 (/s)'], ['zipf', '클래스 Zipf 지수'], ['own', '자기 데이터 덮어쓰기 확률'], ['qspan', '수명 분산 qspan'],
+    ['depth', '재배치 큐 깊이'], ['lo_div', '회수 시작 NZ/lo_div'], ['force_div', '강제 회수 NZ/force_div'], ['tau_r', '리셋 시간 τr (s)'],
+    ['tsw', '키 전환 비용 tsw (s)'], ['warm', '워밍업 (s)'], ['meas', '측정 구간 (s)'], ['retire_max', '퍼지 대기 한도 (s)'],
+    ['nz', '존 수'], ['cap', '존 크기 (단위)'], ['hold', '리셋 인지 보류 (0/1)'], ['idle_free', '빈 슬롯을 빈 존으로 (0/1)'],
+  ];
+  const BAKED = {"base":{"policy":"base","seed":1,"util":0.58035,"util_app":0.21704,"util_rec":0.36331,"mean":0.45858,"p50":0.196,"p99":2.7712,"p999":3.2646,"wa":2.5183,"wa_h1":2.5161,"wa_h2":2.5205,"resets":481,"victim_live":0.60252,"bk_app":0.81386,"ev_write":0.53179,"rel_mean_kib":229.01,"reset_cv":0.1208,"pure":0,"collateral":7.4568,"zone_share":0.99689,"misfit":0,"fallbacks":0,"stalls":0,"live":0.72,"free":15,"n":72237},"naive":{"policy":"naive","seed":1,"util":0.74291,"util_app":0.29034,"util_rec":0.45257,"mean":0.7927,"p50":0.85128,"p99":3.1259,"p999":3.6824,"wa":2.5241,"wa_h1":2.5213,"wa_h2":2.5269,"resets":482,"victim_live":0.60323,"bk_app":0.82874,"ev_write":0.57654,"rel_mean_kib":228.97,"reset_cv":0.12867,"pure":0,"collateral":7.4446,"zone_share":0.99741,"misfit":0,"fallbacks":0,"stalls":0,"live":0.72,"free":15,"n":72237},"strict":{"policy":"strict","seed":1,"util":0.696,"util_app":0.27258,"util_rec":0.42341,"mean":0.7504,"p50":0.78274,"p99":3.2958,"p999":3.7147,"wa":2.4541,"wa_h1":2.4495,"wa_h2":2.4587,"resets":469,"victim_live":0.59368,"bk_app":0.091546,"ev_write":0.054349,"rel_mean_kib":232.14,"reset_cv":0.8361,"pure":15.768,"collateral":2.009,"zone_share":0.36618,"misfit":0,"fallbacks":0,"stalls":0,"live":0.72,"free":15,"n":72237},"finish":{"policy":"finish","seed":1,"util":0.73409,"util_app":0.27056,"util_rec":0.46354,"mean":0.81029,"p50":0.84316,"p99":3.3687,"p999":3.8247,"wa":2.6019,"wa_h1":2.6547,"wa_h2":2.5494,"resets":498,"victim_live":0.61456,"bk_app":0.007337,"ev_write":0.0083538,"rel_mean_kib":233.42,"reset_cv":0.7888,"pure":97.925,"collateral":0.020252,"zone_share":0.12759,"misfit":423,"fallbacks":0,"stalls":0,"live":0.72,"free":15,"n":72237},"cap":{"policy":"cap","seed":1,"util":0.74785,"util_app":0.27055,"util_rec":0.4773,"mean":0.83753,"p50":0.8612,"p99":3.3701,"p999":3.7998,"wa":2.6514,"wa_h1":2.6649,"wa_h2":2.638,"resets":509,"victim_live":0.62212,"bk_app":0.0070878,"ev_write":0.0083519,"rel_mean_kib":233.39,"reset_cv":0.79654,"pure":100,"collateral":0,"zone_share":0.125,"misfit":424,"fallbacks":0,"stalls":0,"live":0.72,"free":14,"n":72237},"epfin":{"policy":"epfin","error":"placement stalled: no open zone can take the batch and no free zone"},"static":{"policy":"static","seed":1,"util":0.75193,"util_app":0.27056,"util_rec":0.48137,"mean":0.83896,"p50":0.86499,"p99":3.3807,"p999":3.8007,"wa":2.6653,"wa_h1":2.6714,"wa_h2":2.6592,"resets":510,"victim_live":0.6253,"bk_app":0.0076138,"ev_write":0.0083408,"rel_mean_kib":233.51,"reset_cv":0.77449,"pure":100,"collateral":0,"zone_share":0.125,"misfit":0,"fallbacks":0,"stalls":0,"live":0.72,"free":16,"n":72237}};
+
+  const S = { sim: null, playing: true, policy: 'finish', seed: 1, params: {}, hoverZone: -1, mouse: null, lastKpi: 0, logLen: -1, lastSeriesLen: -1, reportShown: false, cmp: { results: BAKED, label: '기본 파라미터 · seed 1 · 미리 계산된 결과', running: false } };
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------- theme colours from tokens ---------- */
+  let C = {};
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim();
+    C = { ink: g('--ink'), ink2: g('--ink-2'), muted: g('--muted'), grid: g('--grid'), band: g('--band'), dead: g('--dead'),
+      empty: g('--empty'), line: g('--line'), crit: g('--crit'), focus: g('--focus'), surface: g('--surface'),
+      cls: [1, 2, 3, 4, 5, 6, 7, 8].map(k => g('--c' + k)) };
+    C.hatch = null;
+    S.dirtyCharts = true;
+  }
+  readColors();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readColors);
+  new MutationObserver(readColors).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  /* ---------- formatting ---------- */
+  const f = (v, d) => (v === null || v === undefined || Number.isNaN(v)) ? '—' : Number(v).toFixed(d);
+  const pct = (v, d) => (v === null || v === undefined || Number.isNaN(v)) ? '—' : (100 * v).toFixed(d) + '%';
+
+  /* ---------- controls ---------- */
+  const seg = $('#policySeg');
+  POL.forEach(p => {
+    const id = 'pol-' + p;
+    seg.insertAdjacentHTML('beforeend', `<input type="radio" name="policy" id="${id}" value="${p}"${p === S.policy ? ' checked' : ''}><label for="${id}">${p}</label>`);
+  });
+  seg.addEventListener('change', e => { S.policy = e.target.value; restart(); });
+  const advGrid = $('#advGrid');
+  ADV.forEach(([k, label]) => {
+    const v = XLO.DEFAULT[k];
+    advGrid.insertAdjacentHTML('beforeend', `<label class="field" for="p-${k}"><span>${label}</span><input id="p-${k}" type="number" step="any" value="${v}"></label>`);
+  });
+  function readParams() {
+    const P = {};
+    ADV.forEach(([k]) => {
+      const el = $('#p-' + k); let v = parseFloat(el.value);
+      if (!Number.isFinite(v)) { v = XLO.DEFAULT[k]; el.value = v; }
+      if (k === 'nc') { v = Math.max(2, Math.min(8, Math.round(v))); el.value = v; }
+      if (k === 'hold' || k === 'idle_free') { v = v ? 1 : 0; el.value = v; }
+      else if (['mor', 'nz', 'cap', 'depth', 'rot'].indexOf(k) >= 0) { v = Math.max(1, Math.round(v)); el.value = v; }
+      if (v !== XLO.DEFAULT[k]) P[k] = v;
+    });
+    return P;
+  }
+  function fillRetireSelect(nc) {
+    const sel = $('#retCls'), cur = sel.value;
+    sel.innerHTML = '';
+    for (let c = 0; c < nc; c++) sel.insertAdjacentHTML('beforeend', `<option value="${c}">C${c}</option>`);
+    sel.value = cur && +cur < nc ? cur : String(Math.min(2, nc - 1));
+  }
+
+  $('#btnPlay').addEventListener('click', () => {
+    if (S.sim.done) { restart(); return; }
+    S.playing = !S.playing; syncPlay();
+  });
+  $('#btnRestart').addEventListener('click', restart);
+  $('#btnEnd').addEventListener('click', () => { S.runEnd = true; S.playing = true; syncPlay(); });
+  $('#seed').addEventListener('change', restart);
+  $('#btnRetire').addEventListener('click', () => {
+    const sim = S.sim;
+    if (!sim || sim.M === null || sim.t_ret !== null || sim.t_ret_at !== null || sim.done) return;
+    sim.P.retire = +$('#retCls').value;
+    sim.t_ret_at = sim.now;
+    S.playing = true; syncPlay();
+  });
+  function syncPlay() {
+    const b = $('#btnPlay');
+    b.textContent = S.sim && S.sim.done ? '새로 실행' : (S.playing ? '일시정지' : '재생');
+  }
+
+  /* ---------- sim lifecycle ---------- */
+  function restart() {
+    S.seed = Math.max(0, Math.round(+$('#seed').value || 0)); $('#seed').value = S.seed;
+    S.params = readParams();
+    const sim = new XLO.Sim(S.policy, S.seed, S.params);
+    S.sim = sim; S.runEnd = false; S.reportShown = false; S.logLen = -1; S.lastSeriesLen = -1;
+    sim.start();
+    S.cols = Math.ceil(Math.sqrt(sim.NZ));
+    $('#policyDesc').innerHTML = `<b>${S.policy}</b> · ${DESC[S.policy]}`;
+    fillRetireSelect(sim.NC);
+    buildClassLegend(); buildSlots();
+    S.playing = !sim.done; syncPlay();
+    showError();
+    renderReport(); renderCompare();
+    S.dirtyCharts = true;
+  }
+  function showError() {
+    const b = $('#errBanner'), sim = S.sim;
+    if (!sim.error) { b.hidden = true; return; }
+    let why = '';
+    if (S.policy === 'epfin' && !sim.started) why = ' epfin은 키가 회전할 때마다 그 클래스의 덜 찬 존을 finish합니다. prefill 단계에는 회수가 없으므로 빈 존이 먼저 바닥납니다. 원본 Python 모델도 같은 지점에서 멈춥니다. 고급 파라미터에서 목표 점유율을 0.3 정도로 낮추거나 키 회전 주기를 65536 이상으로 늘리면 실행됩니다.';
+    else if (S.policy === 'static') why = ' static은 열린 존 수(MOR)가 클래스 수 이상이어야 합니다.';
+    b.innerHTML = `<b>시뮬레이션이 멈췄습니다 (${sim.started ? 't = ' + sim.now.toFixed(3) + ' s' : 'prefill 중'}).</b> ${sim.error}.${why}`;
+    b.hidden = false;
+  }
+
+  /* ---------- class legend + slots ---------- */
+  function buildClassLegend() {
+    const sim = S.sim, el = $('#classLegend');
+    el.innerHTML = '';
+    for (let c = 0; c < sim.NC; c++) {
+      el.insertAdjacentHTML('beforeend', `<span class="k"><span class="sw" style="background:var(--c${c + 1})"></span>C${c} <span class="num">쓰기 ${(100 * sim.p[c]).toFixed(0)}% · <span id="cl${c}">—</span></span></span>`);
+    }
+  }
+  let slotEls = [];
+  function buildSlots() {
+    const sim = S.sim, el = $('#slots');
+    el.innerHTML = ''; slotEls = [];
+    for (let i = 0; i < sim.MOR; i++) {
+      const row = document.createElement('div'); row.className = 'slot';
+      row.innerHTML = `<span>S${i}</span><span class="z">—</span><span class="track"><span class="fill" style="display:block"></span></span><span class="ep">—</span>`;
+      el.appendChild(row);
+      slotEls.push({ z: row.children[1], fill: row.children[2].firstChild, ep: row.children[3] });
+    }
+  }
+  function renderSlots() {
+    const sim = S.sim;
+    for (let i = 0; i < sim.MOR; i++) {
+      const z = sim.slots[i], e = slotEls[i];
+      if (z < 0) { e.z.textContent = '없음'; e.fill.style.width = '0'; e.ep.textContent = '—'; continue; }
+      const bc = sim.z_bc[z];
+      e.z.textContent = 'z' + z;
+      e.fill.style.width = (100 * sim.z_wp[z] / sim.CAP).toFixed(1) + '%';
+      e.fill.style.background = bc >= 0 ? C.cls[bc] : C.dead;
+      e.ep.textContent = bc >= 0 ? `C${bc}/e${sim.z_be[z] >= 1000 ? sim.z_be[z] - 1000 + '′' : sim.z_be[z]}` : '미결합';
+    }
+  }
+
+  /* ---------- canvas helpers ---------- */
+  function fit(cv) {
+    const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    const w = Math.max(10, Math.round(r.width)), h = Math.max(10, Math.round(r.height));
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+  function hatchPattern(ctx) {
+    if (C.hatch) return C.hatch;
+    const p = document.createElement('canvas'); p.width = 6; p.height = 6;
+    const g = p.getContext('2d');
+    g.strokeStyle = C.dead; g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(0, 6); g.lineTo(6, 0); g.moveTo(-1, 1); g.lineTo(1, -1); g.moveTo(5, 7); g.lineTo(7, 5); g.stroke();
+    C.hatch = ctx.createPattern(p, 'repeat');
+    return C.hatch;
+  }
+
+  /* ---------- zone map ---------- */
+  const mapCv = $('#map');
+  let mapGeom = null;
+  function drawMap() {
+    const sim = S.sim, { ctx, w, h } = fit(mapCv);
+    const NZ = sim.NZ, NC = sim.NC, CAP = sim.CAP, cols = S.cols, rows = Math.ceil(NZ / cols);
+    const gap = w > 420 ? 3 : 2;
+    const cw = (w - gap * (cols - 1)) / cols, ch = (h - gap * (rows - 1)) / rows;
+    mapGeom = { cols, rows, cw, ch, gap, w, h };
+    ctx.clearRect(0, 0, w, h);
+    const hatch = hatchPattern(ctx), zc = sim.z_cl;
+    const dashOff = reduced ? 0 : (performance.now() / 50) % 8;
+    for (let z = 0; z < NZ; z++) {
+      const x = (z % cols) * (cw + gap), y = Math.floor(z / cols) * (ch + gap);
+      const st = sim.z_state[z], wp = sim.z_wp[z], live = sim.z_live[z];
+      ctx.fillStyle = C.empty; ctx.fillRect(x, y, cw, ch);
+      if (wp > 0) {
+        const hw = ch * Math.min(1, wp / CAP), hl = ch * Math.min(1, live / CAP);
+        if (hw > hl) { ctx.fillStyle = hatch; ctx.fillRect(x, y + ch - hw, cw, hw - hl); }
+        let yy = y + ch;
+        for (let c = 0; c < NC; c++) {
+          const v = zc[z * NC + c];
+          if (v <= 0) continue;
+          const hh = ch * v / CAP;
+          ctx.fillStyle = C.cls[c]; ctx.fillRect(x, yy - hh, cw, hh); yy -= hh;
+        }
+      }
+      if (st === 1) {
+        ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.setLineDash([]);
+        ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
+      } else if (st === 3) {
+        ctx.strokeStyle = C.ink2; ctx.lineWidth = 2; ctx.setLineDash([3, 2]); ctx.lineDashOffset = -dashOff;
+        ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2); ctx.setLineDash([]);
+      } else if (st === 0) {
+        ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.setLineDash([1, 2]);
+        ctx.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1); ctx.setLineDash([]);
+      }
+      if (sim.purge.has(z)) {
+        const s = Math.max(5, cw * 0.38);
+        ctx.fillStyle = C.crit; ctx.beginPath(); ctx.moveTo(x + cw - s, y); ctx.lineTo(x + cw, y); ctx.lineTo(x + cw, y + s); ctx.closePath(); ctx.fill();
+      }
+      if (z === S.hoverZone) {
+        ctx.strokeStyle = C.focus; ctx.lineWidth = 2; ctx.setLineDash([]);
+        ctx.strokeRect(x - 1, y - 1, cw + 2, ch + 2);
+      }
+    }
+  }
+  mapCv.addEventListener('pointermove', e => {
+    if (!mapGeom) return;
+    const r = mapCv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, g = mapGeom;
+    const col = Math.floor(x / (g.cw + g.gap)), row = Math.floor(y / (g.ch + g.gap));
+    const z = row * g.cols + col;
+    S.hoverZone = (col >= 0 && col < g.cols && row >= 0 && z < S.sim.NZ) ? z : -1;
+    S.mouse = { x: e.clientX, y: e.clientY, src: 'map' };
+  });
+  mapCv.addEventListener('pointerleave', () => { S.hoverZone = -1; if (S.mouse && S.mouse.src === 'map') { S.mouse = null; hideTip(); } });
+
+  const STATE_NAME = ['빈 존', '열린 존', '가득 참 (finish)', '회수 중'];
+  function zoneTip(z) {
+    const sim = S.sim, NC = sim.NC, CAP = sim.CAP;
+    let rows = '';
+    for (let c = 0; c < NC; c++) {
+      const v = sim.z_cl[z * NC + c];
+      if (v > 0) rows += `<div class="r"><span><span class="sw" style="background:${C.cls[c]}"></span>C${c}</span><span>${(100 * v / CAP).toFixed(1)}%</span></div>`;
+    }
+    const bc = sim.z_bc[z];
+    const bound = bc >= 0 ? `C${bc} · epoch ${sim.z_be[z]}` : '없음';
+    return `<div class="h">존 ${z} · ${STATE_NAME[sim.z_state[z]]}</div>
+      <div class="r"><span>쓰기 포인터</span><span>${(100 * sim.z_wp[z] / CAP).toFixed(1)}%</span></div>
+      <div class="r"><span>유효 데이터</span><span>${(100 * sim.z_live[z] / CAP).toFixed(1)}%</span></div>
+      <div class="r"><span>마지막 결합</span><span>${bound}</span></div>${rows}
+      ${sim.purge.has(z) ? '<div class="r"><span style="color:var(--crit)">파기된 키 암호문</span><span>리셋 대기</span></div>' : ''}`;
+  }
+  const tip = $('#tip');
+  function showTip(html, x, y) {
+    tip.innerHTML = html; tip.hidden = false;
+    const tw = tip.offsetWidth, th = tip.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    let left = x + 14, top = y + 14;
+    if (left + tw > vw - 8) left = x - tw - 14;
+    if (top + th > vh - 8) top = y - th - 14;
+    tip.style.left = Math.max(8, left) + 'px'; tip.style.top = Math.max(8, top) + 'px';
+  }
+  function hideTip() { tip.hidden = true; }
+
+  /* ---------- time-series charts ---------- */
+  function niceStep(span, target) {
+    const raw = span / target, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
+    return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
+  }
+  const WAK = 4;
+  function waAt(s, i) {
+    const a = s[i], b = i >= WAK ? s[i - WAK] : null;
+    const dA = a.cumApp - (b ? b.cumApp : 0), dR = a.cumRel - (b ? b.cumRel : 0);
+    return dA > 0 ? (dA + dR) / dA : NaN;
+  }
+  const CHARTS = [
+    { id: '#chWa', ymin: 1, series: [{ get: waAt, color: () => C.ink, label: 'WA', fmt: v => f(v, 2) }] },
+    { id: '#chLat', ymin: 0, series: [
+      { get: (s, i) => s[i].p99, color: () => C.ink, label: 'p99', fmt: v => f(v, 2) + ' ms' },
+      { get: (s, i) => s[i].mean, color: () => C.muted, dash: [4, 3], label: '평균', fmt: v => f(v, 2) + ' ms' }] },
+    { id: '#chUtil', ymin: 0, ymaxMin: 1, stacked: true, yfmt: v => Math.round(v * 100) + '%', series: [
+      { get: (s, i) => s[i].utilApp, color: () => C.ink2, label: '앱 쓰기', fmt: v => pct(v, 1) },
+      { get: (s, i) => s[i].utilRec, color: () => C.dead, label: '회수', fmt: v => pct(v, 1) }] },
+    { id: '#chZones', ymin: 0, ymaxMin: 20, series: [
+      { get: (s, i) => s[i].free, color: () => C.ink, label: '빈 존', fmt: v => f(v, 0) },
+      { get: (s, i) => S.sim.t_ret !== null ? s[i].purgeLeft : NaN, color: () => C.crit, label: '퍼지 남은 존', fmt: v => f(v, 0), opt: true }] },
+  ];
+  CHARTS.forEach(ch => {
+    ch.cv = $(ch.id); ch.hx = null;
+    ch.cv.addEventListener('pointermove', e => { const r = ch.cv.getBoundingClientRect(); ch.hx = e.clientX - r.left; S.mouse = { x: e.clientX, y: e.clientY, src: ch.id }; S.dirtyCharts = true; });
+    ch.cv.addEventListener('pointerleave', () => { ch.hx = null; if (S.mouse && S.mouse.src === ch.id) { S.mouse = null; hideTip(); } S.dirtyCharts = true; });
+  });
+  function drawChart(ch) {
+    const sim = S.sim, s = sim.series, { ctx, w, h } = fit(ch.cv);
+    ctx.clearRect(0, 0, w, h);
+    const pad = { l: 40, r: 10, t: 8, b: 20 };
+    const T0 = sim.P.warm, T1 = sim.P.warm + sim.P.meas;
+    const xmax = Math.max(T1, s.length ? s[s.length - 1].t : 0);
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const X = t => pad.l + pw * t / xmax;
+    // values
+    const vals = ch.series.map(sr => { const a = new Array(s.length); for (let i = 0; i < s.length; i++) a[i] = sr.get(s, i); return a; });
+    let ymax = ch.ymaxMin || 0;
+    for (let i = 0; i < s.length; i++) {
+      if (ch.stacked) { let t = 0; for (const a of vals) if (Number.isFinite(a[i])) t += a[i]; ymax = Math.max(ymax, t); }
+      else for (const a of vals) if (Number.isFinite(a[i])) ymax = Math.max(ymax, a[i]);
+    }
+    const ymin = ch.ymin;
+    if (ymax <= ymin) ymax = ymin + 1;
+    const ystep = niceStep(ymax - ymin, 3);
+    ymax = Math.ceil(ymax / ystep - 1e-9) * ystep;
+    const Y = v => pad.t + ph * (1 - (v - ymin) / (ymax - ymin));
+    // warm-up band
+    ctx.fillStyle = C.band; ctx.fillRect(X(0), pad.t, X(Math.min(T0, xmax)) - X(0), ph);
+    ctx.font = '11px ' + getComputedStyle(document.body).fontFamily; ctx.textBaseline = 'top';
+    ctx.fillStyle = C.muted; ctx.textAlign = 'left';
+    if (X(T0) - X(0) > 60) ctx.fillText('워밍업', X(0) + 6, pad.t + 3);
+    if (X(T1) - X(T0) > 40) ctx.fillText('측정', X(T0) + 6, pad.t + 3);
+    // grid + y labels
+    ctx.font = '10.5px ' + getComputedStyle(document.documentElement).getPropertyValue('--f-mono');
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
+    for (let v = ymin; v <= ymax + 1e-9; v += ystep) {
+      const y = Math.round(Y(v)) + 0.5;
+      ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      ctx.fillStyle = C.muted; ctx.fillText(ch.yfmt ? ch.yfmt(v) : (ystep < 1 ? v.toFixed(ystep < 0.1 ? 2 : 1) : String(Math.round(v))), pad.l - 6, y);
+    }
+    // x labels
+    const xstep = niceStep(xmax, w > 420 ? 7 : 4);
+    ctx.textBaseline = 'top'; ctx.textAlign = 'center';
+    for (let t = 0; t <= xmax + 1e-9; t += xstep) ctx.fillText(Math.round(t) + (t === 0 ? '' : ''), X(t), h - pad.b + 5);
+    ctx.textAlign = 'right'; ctx.fillText('s', w - 2, h - pad.b + 5);
+    // retire marker
+    if (sim.t_ret !== null) {
+      const xr = Math.round(X(sim.t_ret)) + 0.5;
+      ctx.strokeStyle = C.crit; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(xr, pad.t); ctx.lineTo(xr, pad.t + ph); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // marks
+    if (s.length) {
+      if (ch.stacked) {
+        const base = new Array(s.length).fill(0);
+        vals.forEach((a, k) => {
+          ctx.fillStyle = ch.series[k].color();
+          ctx.beginPath();
+          for (let i = 0; i < s.length; i++) { const v = base[i] + (Number.isFinite(a[i]) ? a[i] : 0); const x = X(s[i].t), y = Y(v); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+          for (let i = s.length - 1; i >= 0; i--) ctx.lineTo(X(s[i].t), Y(base[i]));
+          ctx.closePath(); ctx.fill();
+          for (let i = 0; i < s.length; i++) base[i] += Number.isFinite(a[i]) ? a[i] : 0;
+          // 1px surface gap on top edge
+          ctx.strokeStyle = C.surface; ctx.lineWidth = 1; ctx.beginPath();
+          for (let i = 0; i < s.length; i++) { const x = X(s[i].t), y = Y(base[i]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+          ctx.stroke();
+        });
+      } else {
+        vals.forEach((a, k) => {
+          const sr = ch.series[k];
+          ctx.strokeStyle = sr.color(); ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.setLineDash(sr.dash || []);
+          ctx.beginPath(); let pen = false;
+          for (let i = 0; i < s.length; i++) {
+            const v = a[i];
+            if (!Number.isFinite(v)) { pen = false; continue; }
+            const x = X(s[i].t), y = Y(Math.min(v, ymax));
+            pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true;
+          }
+          ctx.stroke(); ctx.setLineDash([]);
+          // endpoint
+          for (let i = s.length - 1; i >= 0; i--) if (Number.isFinite(a[i])) {
+            ctx.fillStyle = sr.color(); ctx.beginPath(); ctx.arc(X(s[i].t), Y(Math.min(a[i], ymax)), 3, 0, 7); ctx.fill(); break;
+          }
+        });
+      }
+    }
+    // hover
+    if (ch.hx !== null && s.length) {
+      const t = (ch.hx - pad.l) / pw * xmax;
+      let i = Math.round(t / sim.sampleDt) - 1; i = Math.max(0, Math.min(s.length - 1, i));
+      const x = Math.round(X(s[i].t)) + 0.5;
+      ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
+      let rows = '', acc = 0;
+      vals.forEach((a, k) => {
+        const sr = ch.series[k], v = a[i];
+        if (sr.opt && !Number.isFinite(v)) return;
+        acc += Number.isFinite(v) ? v : 0;
+        const yv = ch.stacked ? acc : v;
+        if (Number.isFinite(v)) {
+          ctx.fillStyle = sr.color(); ctx.strokeStyle = C.surface; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(x, Y(Math.min(yv, ymax)), 4, 0, 7); ctx.fill(); ctx.stroke();
+        }
+        rows += `<div class="r"><span><span class="sw" style="background:${sr.color()}"></span>${sr.label}</span><span>${sr.fmt(v)}</span></div>`;
+      });
+      const ph2 = s[i].t < T0 ? '워밍업' : (s[i].t < T1 ? '측정' : '측정 이후');
+      if (S.mouse && S.mouse.src === ch.id) showTip(`<div class="h">t = ${s[i].t.toFixed(1)} s · ${ph2}</div>${rows}`, S.mouse.x, S.mouse.y);
+    }
+  }
+
+  /* ---------- KPIs, phase, log ---------- */
+  function lastFinite(get) {
+    const s = S.sim.series;
+    for (let i = s.length - 1; i >= Math.max(0, s.length - 4); i--) { const v = get(s, i); if (Number.isFinite(v)) return v; }
+    return NaN;
+  }
+  function renderKpis() {
+    const sim = S.sim, P = sim.P, T0 = P.warm, T1 = P.warm + P.meas, s = sim.series;
+    $('#kTime').textContent = sim.now.toFixed(1) + ' s';
+    let pill;
+    if (sim.error) pill = '<span class="pill err">멈춤</span>';
+    else if (sim.done) pill = '<span class="pill">완료</span>';
+    else if (!sim.started || sim.now === 0) pill = '<span class="pill">prefill 완료</span>';
+    else if (sim.now < T0) pill = `<span class="pill">워밍업</span> ${(T0 - sim.now).toFixed(0)} s 남음`;
+    else if (sim.now < T1) pill = `<span class="pill meas">측정</span> ${(T1 - sim.now).toFixed(0)} s 남음`;
+    else pill = '<span class="pill meas">퍼지 대기</span>';
+    $('#kPhase').innerHTML = pill;
+    $('#kWa').textContent = s.length ? f(waAt(s, s.length - 1), 2) : '—';
+    $('#kP99').textContent = s.length ? f(lastFinite((a, i) => a[i].p99), 2) + ' ms' : '—';
+    $('#kMean').textContent = '평균 ' + (s.length ? f(lastFinite((a, i) => a[i].mean), 3) + ' ms' : '—');
+    const last = s.length ? s[s.length - 1] : null;
+    $('#kUtil').textContent = last ? pct(last.utilApp + last.utilRec, 0) : '—';
+    $('#kUtilS').textContent = '회수 ' + (last ? pct(last.utilRec, 0) : '—');
+    $('#kFree').textContent = String(sim.nfree());
+    $('#kFreeS').textContent = `회수 중 ${sim.under}` + (sim.purge.size ? ` · 퍼지 대기 ${sim.purge.size}` : '');
+    const pu = sim.purity();
+    $('#kPure').textContent = pu.pure.toFixed(0) + '%';
+    $('#kBk').textContent = '키 경계 쓰기 ' + (last ? pct(last.bk, 1) : '—');
+    // per-class live share
+    let tot = 0; for (let c = 0; c < sim.NC; c++) tot += sim.L[c];
+    for (let c = 0; c < sim.NC; c++) { const el = document.getElementById('cl' + c); if (el) el.textContent = '유효 ' + (tot ? (100 * sim.L[c] / tot).toFixed(0) : 0) + '%'; }
+    // phase bar
+    const end = Math.max(T1, sim.now);
+    $('#phWarm').style.width = (100 * T0 / end) + '%';
+    $('#phProg').style.width = (100 * Math.min(1, sim.now / end)) + '%';
+    const r = $('#phRet');
+    if (sim.t_ret !== null) { r.hidden = false; r.style.left = (100 * sim.t_ret / end) + '%'; } else r.hidden = true;
+    $('#phL').textContent = '0 s';
+    $('#phM').textContent = `워밍업 0–${T0} s · 측정 ${T0}–${T1} s`;
+    $('#phR').textContent = end.toFixed(0) + ' s';
+    const canRetire = sim.M !== null && sim.t_ret === null && sim.t_ret_at === null && !sim.done;
+    $('#btnRetire').disabled = !canRetire;
+    $('#btnRetire').title = canRetire ? '선택한 테넌트의 키를 파기합니다. 그 키의 암호문이 남은 모든 존이 리셋될 때까지 퍼지가 이어집니다.' : (sim.t_ret !== null ? '이미 키를 파기했습니다' : '측정 구간에서만 쓸 수 있습니다');
+  }
+  function renderLog() {
+    const ev = S.sim.events;
+    if (ev.length === S.logLen && S.logLast === ev[ev.length - 1]) return;
+    S.logLen = ev.length; S.logLast = ev[ev.length - 1];
+    // reclaims come tens per second: keep only the latest few so phase and key events stay visible
+    const out = []; let rec = 0;
+    for (let i = ev.length - 1; i >= 0 && out.length < 40; i--) {
+      const e = ev[i];
+      if (e.kind === 'reclaim' && ++rec > 8) continue;
+      out.push(`<div class="${e.kind}"><span>${e.t.toFixed(3)}</span><span>${e.text}</span></div>`);
+    }
+    $('#log').innerHTML = out.join('') || '<div><span></span><span>이벤트 없음</span></div>';
+  }
+
+  /* ---------- report ---------- */
+  const REP = [
+    ['wa', '쓰기 증폭', 3], ['wa_h1', 'WA 전반부', 3], ['wa_h2', 'WA 후반부', 3],
+    ['mean', '평균 지연 (ms)', 3], ['p50', 'p50 지연 (ms)', 3], ['p99', 'p99 지연 (ms)', 3], ['p999', 'p99.9 지연 (ms)', 3],
+    ['util', '장치 사용률', 'pct'], ['util_app', '앱 쓰기 사용률', 'pct'], ['util_rec', '회수 사용률', 'pct'],
+    ['bk_app', '앱 쓰기의 키 경계 비율', 'pct2'], ['ev_write', '전체 쓰기의 키 경계 비율', 'pct2'],
+    ['pure', '단일 클래스 존 (%)', 1], ['collateral', '부수 데이터 비율', 3], ['zone_share', '클래스당 존 점유', 3],
+    ['resets', '리셋 수', 0], ['victim_live', '희생 존 유효율', 'pct'], ['reset_cv', '리셋 간격 CV', 3],
+    ['rel_mean_kib', '재배치 쓰기 평균 (KiB)', 1], ['misfit', '미스핏 finish', 0], ['fallbacks', 'fallback', 0], ['stalls', 'stall', 0],
+    ['live', '유효 점유율', 'pct'], ['free', '빈 존 (종료 시)', 0], ['n', '측정된 앱 쓰기', 0],
+    ['ret_units', '파기된 데이터 (단위)', 0], ['ret_zones', '퍼지 대상 존', 0], ['ret_coll', '퍼지 존의 타 테넌트 데이터', 0], ['ret_pure', '파기 즉시 빈 존', 0],
+    ['purge_units', '퍼지 재배치 (단위)', 0], ['purge_resets', '퍼지 리셋', 0], ['t_purge', '퍼지 완료 시간 (s)', 3],
+    ['p99_win', 'p99, 파기 후 10 s (ms)', 3], ['mean_win', '평균, 파기 후 10 s (ms)', 3], ['max_win', '최대, 파기 후 10 s (ms)', 3], ['purge_left', '퍼지 미완 존', 0],
+  ];
+  function fmtRep(v, d) {
+    if (v === null || v === undefined || (typeof v === 'number' && Number.isNaN(v))) return '—';
+    if (d === 'pct') return (100 * v).toFixed(1) + '%';
+    if (d === 'pct2') return (100 * v).toFixed(2) + '%';
+    return Number(v).toFixed(d);
+  }
+  function renderReport() {
+    const sim = S.sim, el = $('#report');
+    const r = sim.done && !sim.error ? sim.result : null;
+    if (!r) {
+      S.reportShown = false;
+      const T1 = sim.P.warm + sim.P.meas;
+      el.innerHTML = `<div class="empty-note">${sim.error ? '실행이 멈춰 보고서가 없습니다.' : `측정 구간이 끝나면 (t = ${T1} s) 원본 report()와 같은 항목이 여기 표시됩니다. ‘끝까지 실행’으로 바로 볼 수 있습니다.`}</div>`;
+      $('#repHint').textContent = 'report() 출력';
+      return;
+    }
+    if (S.reportShown) return;
+    S.reportShown = true;
+    $('#repHint').textContent = `${r.policy} · seed ${r.seed} · 측정 ${sim.P.meas} s`;
+    el.innerHTML = '<div class="report">' + REP.filter(([k]) => k in r).map(([k, l, d]) => `<div><div class="l">${l}</div><div class="v">${fmtRep(r[k], d)}</div><div class="k">${k}</div></div>`).join('') + '</div>';
+  }
+
+  /* ---------- compare ---------- */
+  const CMP = [
+    ['wa', '쓰기 증폭', '낮을수록 좋음 · (앱+재배치)/앱', v => v.toFixed(2)],
+    ['p99', 'p99 지연 (ms)', '측정 구간 앱 쓰기', v => v.toFixed(2)],
+    ['mean', '평균 지연 (ms)', '측정 구간 앱 쓰기', v => v.toFixed(3)],
+    ['bk_app', '키 경계 쓰기 비율', '키 전환 비용이 붙는 앱 쓰기', v => (100 * v).toFixed(1) + '%'],
+    ['pure', '단일 클래스 존', '유효 데이터가 한 클래스뿐인 존', v => v.toFixed(0) + '%'],
+    ['collateral', '부수 데이터 비율', '한 클래스의 존에 섞인 다른 클래스 데이터, 자기 데이터 대비', v => v.toFixed(2)],
+  ];
+  function renderCompare() {
+    const R = S.cmp.results, grid = $('#cmpGrid');
+    $('#cmpStatus').textContent = S.cmp.running ? S.cmp.progress : S.cmp.label;
+    grid.innerHTML = CMP.map(([k, label, sub, fmt]) => {
+      let max = 0;
+      POL.forEach(p => { const r = R[p]; if (r && !r.error && Number.isFinite(r[k])) max = Math.max(max, r[k]); });
+      const bars = POL.map(p => {
+        const r = R[p], sel = p === S.policy ? ' sel' : '';
+        if (!r) return `<div class="bar${sel}"><span class="n">${p}</span><span class="t"></span><span class="v">…</span></div>`;
+        if (r.error) return `<div class="bar${sel}"><span class="n">${p}</span><span class="t x">prefill에서 멈춤</span><span class="v">—</span></div>`;
+        const w = max > 0 ? 100 * r[k] / max : 0;
+        return `<div class="bar${sel}" title="${p}: ${fmt(r[k])}"><span class="n">${p}</span><span class="t"><span class="f" style="width:${w.toFixed(1)}%"></span></span><span class="v">${fmt(r[k])}</span></div>`;
+      }).join('');
+      return `<div class="cmp"><h3>${label}</h3><div class="sub">${sub}</div><div class="bars">${bars}</div></div>`;
+    }).join('');
+    const cols = [['wa', 'WA', 3], ['p50', 'p50', 3], ['p99', 'p99', 3], ['p999', 'p99.9', 3], ['mean', '평균', 3], ['util', '사용률', 'pct'], ['util_rec', '회수', 'pct'], ['bk_app', '경계', 'pct2'], ['pure', '순수%', 1], ['collateral', '부수', 3], ['resets', '리셋', 0], ['misfit', '미스핏', 0]];
+    $('#cmpTable').innerHTML = '<thead><tr><th>정책</th>' + cols.map(c => `<th>${c[1]}</th>`).join('') + '</tr></thead><tbody>' +
+      POL.map(p => { const r = R[p], sel = p === S.policy ? ' class="sel"' : '';
+        if (!r) return `<tr${sel}><td>${p}</td>${cols.map(() => '<td>…</td>').join('')}</tr>`;
+        if (r.error) return `<tr${sel}><td>${p}</td><td colspan="${cols.length}" style="text-align:left;color:var(--crit)">${r.error}</td></tr>`;
+        return `<tr${sel}><td>${p}</td>${cols.map(c => `<td>${fmtRep(r[c[0]], c[2])}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
+  }
+  $('#btnCmp').addEventListener('click', async () => {
+    if (S.cmp.running) return;
+    const seed = Math.max(0, Math.round(+$('#seed').value || 0)), params = readParams();
+    S.cmp = { results: {}, running: true, label: '', progress: '' };
+    $('#btnCmp').disabled = true;
+    for (let k = 0; k < POL.length; k++) {
+      const p = POL[k], sim = new XLO.Sim(p, seed, params);
+      const T1 = sim.P.warm + sim.P.meas;
+      while (!sim.advance(Infinity, 25000)) {
+        S.cmp.progress = `${k + 1}/${POL.length} ${p} 실행 중 · t = ${sim.now.toFixed(0)} / ${T1} s`;
+        $('#cmpStatus').textContent = S.cmp.progress;
+        await new Promise(r => setTimeout(r, 0));
+      }
+      S.cmp.results[p] = sim.error ? { policy: p, error: sim.error } : sim.result;
+      renderCompare();
+    }
+    const diff = Object.keys(params);
+    S.cmp.running = false;
+    S.cmp.label = `seed ${seed} · ` + (diff.length ? '변경한 파라미터: ' + diff.map(k => `${k}=${params[k]}`).join(', ') : '기본 파라미터') + ' · 이 브라우저에서 실행';
+    $('#btnCmp').disabled = false;
+    renderCompare();
+  });
+
+  /* ---------- main loop ---------- */
+  let lastTs = null;
+  function frame(ts) {
+    const sim = S.sim;
+    const dt = lastTs === null ? 0 : Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts;
+    if (S.playing && !sim.done) {
+      const sp = +$('#speed').value;
+      const target = (S.runEnd || sp === 0) ? Infinity : sim.now + sp * dt;
+      const deadline = performance.now() + (S.runEnd ? 30 : 12);
+      while (performance.now() < deadline) {
+        if (sim.advance(target, 4000)) break;
+        if (target !== Infinity && sim.nextTime() > target) break;
+      }
+      if (target !== Infinity && !sim.done && sim.nextTime() > target) sim.now = Math.max(sim.now, target);
+      if (sim.done) { S.playing = false; S.runEnd = false; syncPlay(); showError(); renderReport(); }
+    }
+    drawMap();
+    renderSlots();
+    if (ts - S.lastKpi > 120) { S.lastKpi = ts; renderKpis(); renderLog(); }
+    if (sim.series.length !== S.lastSeriesLen || S.dirtyCharts) {
+      S.lastSeriesLen = sim.series.length; S.dirtyCharts = false;
+      CHARTS.forEach(drawChart);
+      $('#lgZones').innerHTML = '<span><i style="border-color:var(--ink)"></i>빈 존</span>' + (sim.t_ret !== null ? '<span><i style="border-color:var(--crit)"></i>퍼지 남은 존</span>' : '');
+    }
+    if (S.mouse && S.mouse.src === 'map' && S.hoverZone >= 0) showTip(zoneTip(S.hoverZone), S.mouse.x, S.mouse.y);
+    else if (S.mouse && S.mouse.src === 'map') hideTip();
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener('resize', () => { S.dirtyCharts = true; });
+
+  restart();
+  // open on a working state: run the first 20 simulated seconds before the first frame
+  S.sim.advance(20, 1e9);
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>
