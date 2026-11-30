@@ -173,6 +173,7 @@
       this.purge = new Set(); this.ret_cls = -1; this.t_ret = null; this.t_purged = null;
       this.fill_target = null;
       this.M = null; this.M_misfit = 0;
+      this.T1 = Infinity;                       // end of the measured interval; set by start()
       this.stalls = 0; this.fallbacks = 0;
       this.now = 0; this.done = false; this.error = null; this.started = false;
       // live instrumentation (visual only; does not touch the model)
@@ -380,14 +381,14 @@
       }
     }
 
-    start_reclaim(z) {
+    start_reclaim(z, now) {
       this.z_state[z] = 3; this.under += 1;
       const ez = this.e_zone, es = this.e_size, ec = this.e_cls;
       const surv = this.z_ext[z].filter(e => ez[e] === z && es[e] > 0);
       surv.sort((a, b) => ec[a] - ec[b]);
       const v = { z: z, surv: surv, ptr: 0, out: 0, purge: this.purge.has(z), rst: false };
       const m = this.M;
-      if (m !== null) { m.victims += 1; m.victim_live += this.z_live[z] / this.CAP; }
+      if (m !== null && now < this.T1) { m.victims += 1; m.victim_live += this.z_live[z] / this.CAP; }
       this.victims.push(v);
       this.log('reclaim', '존 ' + z + ' 회수 시작 (유효 ' + (100 * this.z_live[z] / this.CAP).toFixed(0) + '%)');
     }
@@ -411,7 +412,7 @@
       this.push(done, K_RESET, v.z);
       this.V.resets += 1; this.V.busyReset += this.P.tau_r;
       const m = this.M;
-      if (m !== null) { m.resets += 1; m.busy_reset += this.P.tau_r; m.reset_times.push(start); }
+      if (m !== null && now < this.T1) { m.resets += 1; m.busy_reset += this.P.tau_r; m.reset_times.push(start); }
     }
 
     pump(now) {
@@ -442,8 +443,8 @@
           const V = this.V; V.relU += ln; V.relN += 1; V.busyRel += t;
           const m = this.M;
           if (m !== null) {
-            m.rel_units += ln; m.rel_writes += 1; m.busy_rel += t; m.bk_rel += bk;
-            if (v.purge) m.purge_units += ln;
+            if (now < this.T1) { m.rel_units += ln; m.rel_writes += 1; m.busy_rel += t; m.bk_rel += bk; }  // measured interval only
+            if (v.purge) m.purge_units += ln;   // the purge cost is counted until the purge ends
           }
         }
         if (v.ptr >= surv.length && !v.rst && (v.out === 0 || P.reset_behind)) {
@@ -460,12 +461,12 @@
       if (P.idle_free) { const wp = this.z_wp; for (const z of this.slots) if (z >= 0 && wp[z] === 0) cnt += 1; }
       if (cnt < this.NZ / P.lo_div) {
         const z = this.pick_victim(false);
-        if (z >= 0) { this.start_reclaim(z); cnt += 1; }
+        if (z >= 0) { this.start_reclaim(z, now); cnt += 1; }
       }
       while (cnt <= this.NZ / P.force_div) {
         const z = this.pick_victim(false);
         if (z < 0) break;
-        this.start_reclaim(z); cnt += 1;
+        this.start_reclaim(z, now); cnt += 1;
       }
       if (this.purge.size) {
         if (this.nfree() > 2) {
@@ -476,7 +477,7 @@
         }
         if (this.under < P.purge_par) {
           const z = this.pick_victim(true);
-          if (z >= 0) this.start_reclaim(z);
+          if (z >= 0) this.start_reclaim(z, now);
         }
       }
       this.pump(now);

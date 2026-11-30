@@ -80,6 +80,7 @@ class Sim:
         self.purge = set(); self.ret_cls = -1; self.t_ret = None; self.t_purged = None
         self.fill_target = None
         self.M = None
+        self.T1 = float('inf')         # end of the measured interval; set by run()
         self.stalls = 0; self.fallbacks = 0
 
     # ---------------- helpers ----------------
@@ -267,17 +268,16 @@ class Sim:
                 if d >= ln: break
 
     # ---------------- reclaim ----------------
-    def start_reclaim(self, z):
+    def start_reclaim(self, z, now):
         self.z_state[z] = 3; self.under += 1
         ez, es, ec = self.e_zone, self.e_size, self.e_cls
         surv = [e for e in self.z_ext[z] if ez[e] == z and es[e] > 0]
         surv.sort(key=lambda e: ec[e])
         v = dict(z=z, surv=surv, ptr=0, out=0, purge=(z in self.purge))
         m = self.M
-        if m is not None:
+        if m is not None and now < self.T1:
             m['victims'] += 1; m['victim_live'] += self.z_live[z] / float(self.CAP)
         self.victims.append(v)
-        self.pump_now = True
 
     def pick_victim(self, only_purge=False):
         best = -1; bl = 1 << 60
@@ -297,7 +297,7 @@ class Sim:
         self.resets_inflight += 1
         self.push(done, 'reset', v['z'])
         m = self.M
-        if m is not None:
+        if m is not None and now < self.T1:              # only work issued inside the measured interval
             m['resets'] += 1; m['busy_reset'] += self.P['tau_r']; m['reset_times'].append(start)
 
     def pump(self, now):
@@ -329,8 +329,9 @@ class Sim:
                 self.push(self.dev_free, 'rel', v)
                 m = self.M
                 if m is not None:
-                    m['rel_units'] += ln; m['rel_writes'] += 1; m['busy_rel'] += t; m['bk_rel'] += bk
-                    if v['purge']: m['purge_units'] += ln
+                    if now < self.T1:                  # WA and utilization cover the measured interval only
+                        m['rel_units'] += ln; m['rel_writes'] += 1; m['busy_rel'] += t; m['bk_rel'] += bk
+                    if v['purge']: m['purge_units'] += ln   # the purge cost is counted until the purge ends
             if v['ptr'] >= len(surv) and not v.get('rst') and (v['out'] == 0 or P['reset_behind']):
                 v['rst'] = True                        # the Reset is queued behind the victim's last relocation write
                 self.issue_reset(v, now)
@@ -346,11 +347,11 @@ class Sim:
         started = 0
         if cnt < self.NZ / float(P['lo_div']):
             z = self.pick_victim()
-            if z >= 0: self.start_reclaim(z); cnt += 1; started += 1
+            if z >= 0: self.start_reclaim(z, now); cnt += 1; started += 1
         while cnt <= self.NZ / float(P['force_div']):
             z = self.pick_victim()
             if z < 0: break
-            self.start_reclaim(z); cnt += 1; started += 1
+            self.start_reclaim(z, now); cnt += 1; started += 1
         if self.purge:
             # finish open zones that hold retired ciphertext, one per epoch, when a free zone can replace them
             if len(self.free) > 2:
@@ -360,7 +361,7 @@ class Sim:
                         self.finish(i); break
             if self.under < P['purge_par']:
                 z = self.pick_victim(only_purge=True)
-                if z >= 0: self.start_reclaim(z)
+                if z >= 0: self.start_reclaim(z, now)
         self.pump(now)
 
     def retire(self, c, now):
@@ -410,6 +411,7 @@ class Sim:
         self.prefill()
         wr = self.wr
         T0, T1 = P['warm'], P['warm'] + P['meas']
+        self.T1 = T1
         t_ret = T0 + P['retire_at'] if P['retire'] >= 0 else None
         Tend = T1
         now = 0.0
@@ -486,7 +488,8 @@ class Sim:
         n1 = sum(1 for t in lat_t if t < T1)
         l1 = sorted(lat[:n1])
         def pct(a, p): return a[min(len(a) - 1, int(p * len(a)))] if a else float('nan')
-        # rel_units / busy are accumulated to the end of the run; for runs that stop at T1 this is the measured interval
+        # app, relocation and reset work is counted only when issued in [T0, T1), so a purge that runs past T1
+        # does not inflate WA or utilization; purge_units / purge_resets still cover the whole purge
         wa = (m['app_units'] + m['rel_units']) / float(m['app_units'])
         a1, r1 = m['h1']; a2, r2 = m['app_units'] - a1, m['rel_units'] - r1
         wa1 = (a1 + r1) / float(a1) if a1 else float('nan'); wa2 = (a2 + r2) / float(a2) if a2 else float('nan')
